@@ -8,7 +8,7 @@ from src.onBench.utils.snowflake_utils import get_snowpark_session
 
 STAGE_NAME = "Data Transformnation stage"
 
-class DataTransformationTrainingPipeline:
+class DataTransformationPipeline:
     def __init__(self, deployment = False):
         self.deployment = deployment
         pass
@@ -32,14 +32,14 @@ class DataTransformationTrainingPipeline:
         
         df = data_transformation.compute_features_joborder(session)
         data_transformation.write_table(df, data_transformation.config.joborder.output_table)
-        
+
 
 
 def run_data_transformation_pipeline(session: sp.Session) -> None:
     STAGE_NAME = "Data Transformation stage"
     try:
         logger.info(f">>>>>> stage {STAGE_NAME} started <<<<<<") 
-        data_transformation = DataTransformationTrainingPipeline(deployment=True)
+        data_transformation = DataTransformationPipeline(deployment=True)
         data_transformation.main(session)
         logger.info(f">>>>>> stage {STAGE_NAME} completed <<<<<<\n\nx==========x")
     except Exception as e:

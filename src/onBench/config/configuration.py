@@ -12,9 +12,7 @@ from src.onBench.entity.config_entity import (
     CandidateTransformationConfig,
     JoborderTransformationConfig,
     ItalianCitiesTransformationConfig,
-    RerankerConfig,
-    CandidateRerankerConfig,
-    JoborderRerankerConfig,
+    FeatureStoreConfig,
     DataTransformationConfig,
     PipelineDeploymentConfig,
     DeploymentConfig,
@@ -115,28 +113,17 @@ class ConfigurationManager:
             ),
         )
 
-    def get_reranker_config(self) -> RerankerConfig:
-        config = self.config.reranker
+    def get_feature_store_config(self) -> FeatureStoreConfig:
+        config = self.config.feature_store
 
-        return RerankerConfig(
+        return FeatureStoreConfig(
             root_dir=config.root_dir,
             database=config.database,
             schema=config.schema,
-            candidate=CandidateRerankerConfig(
-                input_table=config.candidate.input_table,
-                output_table=config.candidate.output_table,
-            ),
-            joborder=JoborderRerankerConfig(
-                input_table=config.joborder.input_table,
-                output_table=config.joborder.output_table,
-            ),
-            embeddings=EmbeddingsConfig(
-                model=config.embeddings.model,
-            ),
-            llm=LLMConfig(
-                model=config.llm.model,
-                max_tokens=config.llm.max_tokens,
-            ),
+            input_table_candidate=config.input_table_candidate,
+            input_table_joborder=config.input_table_joborder,
+            italian_cities_distance_table=config.italian_cities_distance_table,
+            output_table=config.output_table,
         )
 
     def get_deployment_config(self) -> DeploymentConfig:

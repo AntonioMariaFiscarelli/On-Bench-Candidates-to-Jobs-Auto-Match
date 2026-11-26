@@ -116,27 +116,18 @@ class DataTransformationConfig:
 
 
 # ============================================================
-# RERANKER
+# FEATURE STORE
 # ============================================================
 @dataclass(frozen=True)
-class CandidateRerankerConfig:
-    input_table: str
-    output_table: str
-
-@dataclass(frozen=True)
-class JoborderRerankerConfig:
-    input_table: str
-    output_table: str
-
-@dataclass(frozen=True)
-class RerankerConfig:
+class FeatureStoreConfig:
     root_dir: str
     database: str
     schema: str
-    candidate: CandidateRerankerConfig
-    joborder: JoborderRerankerConfig
-    embeddings: EmbeddingsConfig
-    llm: LLMConfig
+    input_table_candidate: str
+    input_table_joborder: str
+    italian_cities_distance_table: str
+    output_table: str
+
 
 
 

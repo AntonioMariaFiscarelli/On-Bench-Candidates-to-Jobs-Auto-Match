@@ -8,7 +8,7 @@ from src.onBench.utils.snowflake_utils import get_snowpark_session
 
 STAGE_NAME = "Data Ingestion stage"
 
-class DataIngestionTrainingPipeline:
+class DataIngestionPipeline:
     def __init__(self, deployment = False):
         self.deployment = deployment
         pass
@@ -43,11 +43,11 @@ class DataIngestionTrainingPipeline:
         df = data_ingestion.resolve_location_joborder(session)
         data_ingestion.write_table(df, data_ingestion.config.joborder.output_cleaned_table)
         df = data_ingestion.enrich_location_joborder(session)
-        #df = df.limit(100)
+        df = df.limit(100)
         data_ingestion.write_table(df, data_ingestion.config.joborder.output_cleaned_table)
+
         
         
-        """
         #df = data_ingestion.read_table_candidate(session)
         #data_ingestion.write_table(df, data_ingestion.config.candidate.output_table)
         df = data_ingestion.clean_table_candidate(session)
@@ -57,11 +57,11 @@ class DataIngestionTrainingPipeline:
         df = data_ingestion.enrich_location_candidate(session)
         data_ingestion.write_table(df, data_ingestion.config.candidate.output_cleaned_table)
         df = data_ingestion.extract_geo_info_job_site(session)
+        df = df.limit(100)
         data_ingestion.write_table(df, data_ingestion.config.candidate.output_cleaned_table)
-        """
+        
 
-        df = data_ingestion.build_candidate_joborder_matches(session)
-        data_ingestion.write_table(df, "MPG_IT_ONBENCH_TEST_CANDIDATE_JOBORDER_MATCH")
+
 
 
 
@@ -70,7 +70,7 @@ def run_data_ingestion_pipeline(session: sp.Session) -> None:
     STAGE_NAME = "Data Ingestion stage"
     try:
         logger.info(f">>>>>> stage {STAGE_NAME} started <<<<<<") 
-        data_ingestion = DataIngestionTrainingPipeline(deployment=True) #Set to True for deployment
+        data_ingestion = DataIngestionPipeline(deployment=True) #Set to True for deployment
         data_ingestion.main(session)
         logger.info(f">>>>>> stage {STAGE_NAME} completed <<<<<<\n\nx==========x")
     except Exception as e:

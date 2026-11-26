@@ -1,5 +1,5 @@
 from src.onBench.config.configuration import ConfigurationManager
-from src.onBench.components.reranker import Reranker
+from src.onBench.components.feature_store import FeatureStore
 from src.onBench import logger
 
 import snowflake.snowpark as sp
@@ -8,7 +8,7 @@ from src.onBench.utils.snowflake_utils import get_snowpark_session
 
 STAGE_NAME = "Feature store stage"
 
-class RerankerPipeline:
+class FeatureStorePipeline:
     def __init__(self, deployment = False):
         self.deployment = deployment
         pass
@@ -20,27 +20,26 @@ class RerankerPipeline:
         else:
             config = ConfigurationManager()
 
-        reranker_config = config.get_reranker_config()
+        feature_store_config = config.get_feature_store_config()
         global_config = config.get_global_config()
-        reranker = Reranker(
-            config=reranker_config,
+        feature_store = FeatureStore(
+            config=feature_store_config,
             global_config=global_config
             )
 
-        #df = reranker.compute_features_candidate(session)
-        #reranker.write_table(df, reranker.config.candidate.output_table)
-        
-        #df = reranker.compute_features_joborder(session)
-        #reranker.write_table(df, reranker.config.joborder.output_table)
+        #df = feature_store._build_candidate_joborder_proximity_matches(session)
+        #feature_store.write_table(df, feature_store.config.output_table)
+        df = feature_store.compute_features_candidate_joborder(session)
+        feature_store.write_table(df, feature_store.config.output_table)
         
 
 
-def run_reranker_pipeline(session: sp.Session) -> None:
-    STAGE_NAME = "Data Transformation stage"
+def run_feature_store_pipeline(session: sp.Session) -> None:
+    STAGE_NAME = "Feature Store stage"
     try:
         logger.info(f">>>>>> stage {STAGE_NAME} started <<<<<<") 
-        data_transformation = RerankerPipeline(deployment=True)
-        data_transformation.main(session)
+        feature_store = FeatureStorePipeline(deployment=True)
+        feature_store.main(session)
         logger.info(f">>>>>> stage {STAGE_NAME} completed <<<<<<\n\nx==========x")
     except Exception as e:
         logger.exception(e)

@@ -1,6 +1,7 @@
 from src.onBench import logger
 from snowflake.snowpark.functions import col, when, lit, coalesce, concat, trim, regexp_replace, call_function
 from datetime import date, datetime
+from functools import reduce
 
 from src.onBench.utils.common import validate_string, validate_json
 
@@ -92,7 +93,6 @@ class DataTransformation:
 
         return expr
 
-
     def compute_features_candidate(
             self,
             session
@@ -181,7 +181,7 @@ class DataTransformation:
 
         feature_configs = [
             {
-                "input_column": "description",
+                "input_column": ["description"],
                 "output_column": "skills",
                 "expr": self._ai_complete_column_expr(
                     "description",
@@ -190,7 +190,7 @@ class DataTransformation:
                 )
             },
             {
-                "input_column": "description",
+                "input_column": ["description"],
                 "output_column": "certifications",
                 "expr": self._ai_complete_column_expr(
                     "description",
@@ -199,7 +199,7 @@ class DataTransformation:
                 )
             },
             {
-                "input_column": "skills",
+                "input_column": ["skills"],
                 "output_column": "skills_emb",
                 "expr": self._embeddings_column_expr(
                     "skills",
@@ -207,7 +207,7 @@ class DataTransformation:
                 ),
             },
             {
-                "input_column": "certifications",
+                "input_column": ["certifications"],
                 "output_column": "certifications_emb",
                 "expr": self._embeddings_column_expr(
                     "certifications",
@@ -215,7 +215,7 @@ class DataTransformation:
                 ),
             },
             {
-                "input_column": "job_first",
+                "input_column": ["job_first"],
                 "output_column": "job_first_emb",
                 "expr": self._embeddings_column_expr(
                     "job_first",
@@ -223,7 +223,7 @@ class DataTransformation:
                 ),
             },
             {
-                "input_column": "job_intermediate",
+                "input_column": ["job_intermediate"],
                 "output_column": "job_intermediate_emb",
                 "expr": self._embeddings_column_expr(
                     "job_intermediate",
@@ -231,7 +231,7 @@ class DataTransformation:
                 ),
             },
             {
-                "input_column": "job_last",
+                "input_column": ["job_last"],
                 "output_column": "job_last_emb",
                 "expr": self._embeddings_column_expr(
                     "job_last",
@@ -250,7 +250,7 @@ class DataTransformation:
 
             input_column = config["input_column"]
             output_column = config["output_column"]
-            flag_colum = f"proc_{input_column}"
+            flag_colum = f"proc_{output_column}"
             expr = config["expr"]
 
             if not table_exists:
@@ -263,7 +263,7 @@ class DataTransformation:
                 df = self._update_feature(
                     df,
                     df_old,
-                    "candidate_id_bh",
+                    ["candidate_id_bh"],
                     input_column,
                     output_column,
                     expr,
@@ -364,7 +364,7 @@ class DataTransformation:
 
         feature_configs = [
             {
-                "input_column": "description",
+                "input_column": ["description"],
                 "output_column": "skills",
                 "expr": self._ai_complete_column_expr(
                     "description", 
@@ -373,7 +373,7 @@ class DataTransformation:
                     )
             },
             {
-                "input_column": "description",
+                "input_column": ["description"],
                 "output_column": "certifications",
                 "expr": self._ai_complete_column_expr(
                     "description", 
@@ -382,7 +382,7 @@ class DataTransformation:
                     )
             },
             {
-                "input_column": "skills",
+                "input_column": ["skills"],
                 "output_column": "skills_emb",
                 "expr": self._embeddings_column_expr(
                     "skills", 
@@ -390,7 +390,7 @@ class DataTransformation:
                     )
             },
             {
-                "input_column": "certifications",
+                "input_column": ["certifications"],
                 "output_column": "certifications_emb",
                 "expr": self._embeddings_column_expr(
                     "certifications", 
@@ -398,7 +398,7 @@ class DataTransformation:
                     )
             },
             {
-                "input_column": "ruolo_lavorativo_standard_mpg",
+                "input_column": ["ruolo_lavorativo_standard_mpg"],
                 "output_column": "ruolo_lavorativo_standard_mpg_emb",
                 "expr": self._embeddings_column_expr(
                     "ruolo_lavorativo_standard_mpg", 
@@ -418,7 +418,7 @@ class DataTransformation:
 
             input_column = config["input_column"]
             output_column = config["output_column"]
-            flag_colum = f"proc_{input_column}"
+            flag_colum = f"proc_{output_column}"
             expr = config["expr"]
 
             if not table_exists:
@@ -431,7 +431,7 @@ class DataTransformation:
                 df = self._update_feature(
                     df,
                     df_old,
-                    "joborder_id_bh",
+                    ["joborder_id_bh"],
                     input_column,
                     output_column,
                     expr,
@@ -450,201 +450,117 @@ class DataTransformation:
     
 
     def _update_feature(
-            self, 
-            df_new, 
-            df_old, 
-            id_column, 
-            input_column, 
-            input_column_feat, 
+            self,
+            df_new,
+            df_old,
+            id_column,
+            input_columns,
+            input_column_feat,
             expr
-            ):
+        ):
+
+        from functools import reduce
+
         """
-        Incrementally updates a feature column by recomputing values only for
-        rows whose source value is new or has changed.
-
-        The function compares the current input dataframe with the previously
-        processed output table using the specified identifier column.
-
-        A row is marked for reprocessing when:
-        - the row does not exist in the previous output table
-        - the source column value has changed
-        - a previously null value becomes non-null
-        - a previously non-null value becomes null
-
-        Rows whose source value has not changed reuse the previously computed
-        feature value, avoiding unnecessary calls to Snowflake Cortex functions
-        and reducing credit consumption.
-
-        Change detection uses ``eqNullSafe`` so that null values are compared
-        correctly.
-
-        Processing logic:
-
-        A      A_old    row_exists_old    Reprocess    Description
-        ----------------------------------------------------------
-        x      x        True              False        Existing row, unchanged value
-        x      y        True              True         Existing row, changed value
-        x      NULL     NULL              True         New row
-        x      NULL     True              True         Existing row, NULL -> value
-        NULL   x        True              True         Existing row, value -> NULL
-        NULL   NULL     NULL              True         New row with NULL value
-        NULL   NULL     True              False        Existing row, NULL unchanged
-
-        Row_exists_old = True if the row exists in the previous output table.
-
-        Case 1: Existing row, unchanged value
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            x      x        True              False
-
-            Example:
-                New value:        "Python, SQL"
-                Previous value:   "Python, SQL"
-
-            Result:
-                Existing feature is reused.
-
-        Case 2: Existing row, changed value
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            x      y        True              True
-
-            Example:
-                New value:        "Python, SQL, Snowflake"
-                Previous value:   "Python, SQL"
-
-            Result:
-                Feature is recomputed.
-
-        Case 3: New row
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            x      NULL     NULL              True
-
-            Example:
-                Candidate did not previously exist.
-
-            Result:
-                Feature is computed for the first time.
-
-        Case 4: Existing row, previously null
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            x      NULL     True              True
-
-            Example:
-                New value:        "Python"
-                Previous value:   NULL
-
-            Result:
-                Feature is recomputed.
-
-        Case 5: Existing row, value becomes null
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            NULL   x        True              True
-
-            Example:
-                New value:        NULL
-                Previous value:   "Python"
-
-            Result:
-                Feature is recomputed.
-
-        Case 6: New row with null value
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            NULL   NULL     NULL              True
-
-            Example:
-                New candidate with no source data.
-
-            Result:
-                Feature is processed according to the feature expression.
-
-        Case 7: Existing row, null remains null
-            A      A_old    row_exists_old    Reprocess
-            -------------------------------------------
-            NULL   NULL     True              False
-
-            Example:
-                New value:        NULL
-                Previous value:   NULL
-
-            Result:
-                Existing feature is reused.
-
-        Implementation overview:
-        1. Identify rows that are new or whose source value changed.
-        2. Execute the feature expression only on those rows.
-        3. Join newly computed features back to the full dataset.
-        4. Reuse previously computed values for unchanged rows.
-        5. Create a ``proc_<input_column>`` flag indicating whether the feature
-           was recomputed during the current execution.
+        Incrementally updates a feature column by recomputing values only for rows
+        whose source columns are new or have changed.
 
         Args:
-            df_new (DataFrame): Current source dataframe.
-            df_old (DataFrame): Previously processed output dataframe.
-            id_column (str): Unique row identifier used to match records between the current and previous datasets.
-            input_column (str): Source column used to generate the feature.
-            input_column_feat (str): Feature column to create or update.
-            expr: Snowpark expression used to compute the feature value.
+            df_new (DataFrame):
+                Current source dataframe.
+
+            df_old (DataFrame):
+                Previously processed output dataframe.
+
+            id_column (str):
+                Unique row identifier.
+
+            input_columns (list[str]):
+                Source columns used by the feature.
+
+            input_column_feat (str):
+                Feature column to create/update.
+
+            expr:
+                Snowpark expression used to compute the feature.
 
         Returns:
-            DataFrame: Dataframe containing all original rows with the updated feature column and processing flag.
+            DataFrame
         """
 
         # ------------------------------------------------------------------
-        # Identify rows whose input value is new or has changed.
+        # Add old versions of all input columns.
         # ------------------------------------------------------------------
-        
-        df_to_process = (
-            df_new.select(
-                id_column,
-                input_column
-            )
+
+        old_columns = id_column + input_columns
+
+        df_compare = (
+            df_new
             .join(
-                df_old.select(
-                    id_column,
-                    input_column
-                ).with_column("row_exists_old", lit(True)),
+                df_old.select(*old_columns)
+                    .with_column("row_exists_old", lit(True)),
                 id_column,
                 "left",
                 rsuffix="_old"
             )
+        )
+
+        # ------------------------------------------------------------------
+        # Build change condition:
+        # new row OR at least one input column changed.
+        # ------------------------------------------------------------------
+
+        change_conditions = [
+            ~col(c).eqNullSafe(col(c + "_old"))
+            for c in input_columns
+        ]
+
+        any_column_changed = reduce(
+            lambda x, y: x | y,
+            change_conditions
+        )
+
+        df_to_process = (
+            df_compare
             .filter(
                 col("row_exists_old").is_null()
-                |
-                ~col(input_column).eqNullSafe(col(input_column + "_old"))
+                | any_column_changed
             )
-            .drop(input_column + "_old")
+        )
+
+        # ------------------------------------------------------------------
+        # Keep only columns required for processing.
+        # ------------------------------------------------------------------
+
+        old_cols_to_drop = [
+            c + "_old"
+            for c in input_columns
+        ]
+
+        df_to_process = (
+            df_to_process
+            .drop(*old_cols_to_drop)
             .drop("row_exists_old")
         )
 
-
         # ------------------------------------------------------------------
-        # Compute the feature only for rows selected for processing.
+        # Compute feature only for changed rows.
         # ------------------------------------------------------------------
 
         df_to_process = (
             df_to_process
-            .with_column(input_column_feat, expr)
-            .drop(input_column)
+            .with_column(
+                input_column_feat,
+                expr
+            )
+            .select(
+                *id_column,
+                input_column_feat
+            )
         )
 
-
-
         # ------------------------------------------------------------------
-        # Combine newly computed and existing feature values.
-        #
-        # New rows:
-        #   - value comes from df_to_process
-        #
-        # Existing modified rows:
-        #   - value comes from df_to_process
-        #
-        # Existing unchanged rows:
-        #   - value comes from df_old
+        # Merge newly computed values with previously computed values.
         # ------------------------------------------------------------------
 
         df_result = (
@@ -652,22 +568,26 @@ class DataTransformation:
             .join(
                 df_to_process,
                 id_column,
-                "left",
+                "left"
             )
             .join(
                 df_old.select(
-                    id_column,
-                    input_column_feat,
+                    *id_column,
+                    input_column_feat
                 ),
                 id_column,
                 "left",
                 rsuffix="_old"
             )
             .with_column(
-                "proc_" + input_column, 
-                when(col(input_column_feat).is_not_null(), lit(True))
-                .otherwise(lit(False))
+                "proc_" + input_column_feat,
+                when(
+                    col(input_column_feat).is_not_null(),
+                    lit(True)
+                ).otherwise(
+                    lit(False)
                 )
+            )
             .with_column(
                 input_column_feat,
                 coalesce(
@@ -675,12 +595,206 @@ class DataTransformation:
                     col(input_column_feat + "_old")
                 )
             )
-            .drop(col(input_column_feat + "_old"))
+            .drop(
+                input_column_feat + "_old"
+            )
         )
 
-        
         return df_result
 
+
+
+    def _update_feature(
+            self,
+            df_new,
+            df_old,
+            id_column,
+            input_columns,
+            input_column_feat,
+            expr,
+            process_condition=None
+        ):
+
+
+        """
+        Incrementally updates a feature column.
+
+        Processing modes:
+
+        1. Input comparison mode (default)
+        Recompute when:
+            - row is new
+            - at least one input column changed
+
+        2. Explicit process condition mode
+        Recompute when:
+            - row is new
+            - process_condition evaluates to True
+
+        Args:
+            df_new (DataFrame):
+                Current dataframe.
+
+            df_old (DataFrame):
+                Previous dataframe.
+
+            id_column (list[str]):
+                Unique row identifier columns.
+
+            input_columns (list[str] | None):
+                Source columns used to detect changes.
+
+            input_column_feat (str):
+                Output feature column.
+
+            expr:
+                Snowpark expression computing the feature.
+
+            process_condition:
+                Optional custom condition controlling
+                whether the feature should be recomputed.
+
+        Returns:
+            DataFrame
+        """
+
+        # --------------------------------------------------------------
+        # Explicit process condition mode
+        # --------------------------------------------------------------
+
+        if process_condition is not None:
+
+            df_to_process = (
+                df_new
+                .join(
+                    df_old
+                    .select(*id_column)
+                    .with_column(
+                        "row_exists_old",
+                        lit(True)
+                    ),
+                    id_column,
+                    "left"
+                )
+                .filter(
+                    col("row_exists_old").is_null()
+                    |
+                    process_condition
+                )
+                .drop("row_exists_old")
+            )
+
+        # --------------------------------------------------------------
+        # Input comparison mode
+        # --------------------------------------------------------------
+
+        else:
+
+            old_columns = id_column + input_columns
+
+            df_compare = (
+                df_new
+                .join(
+                    df_old
+                    .select(*old_columns)
+                    .with_column(
+                        "row_exists_old",
+                        lit(True)
+                    ),
+                    id_column,
+                    "left",
+                    rsuffix="_old"
+                )
+            )
+
+            change_conditions = [
+                ~col(c).eqNullSafe(col(c + "_old"))
+                for c in input_columns
+            ]
+
+            any_column_changed = reduce(
+                lambda x, y: x | y,
+                change_conditions
+            )
+
+            df_to_process = (
+                df_compare
+                .filter(
+                    col("row_exists_old").is_null()
+                    |
+                    any_column_changed
+                )
+            )
+
+            old_cols_to_drop = [
+                c + "_old"
+                for c in input_columns
+            ]
+
+            df_to_process = (
+                df_to_process
+                .drop(*old_cols_to_drop)
+                .drop("row_exists_old")
+            )
+
+        # --------------------------------------------------------------
+        # Compute feature only for selected rows
+        # --------------------------------------------------------------
+
+        df_to_process = (
+            df_to_process
+            .with_column(
+                input_column_feat,
+                expr
+            )
+            .select(
+                *id_column,
+                input_column_feat
+            )
+        )
+
+        # --------------------------------------------------------------
+        # Merge newly computed values with previous values
+        # --------------------------------------------------------------
+
+        df_result = (
+            df_new
+            .join(
+                df_to_process,
+                id_column,
+                "left"
+            )
+            .join(
+                df_old.select(
+                    *id_column,
+                    input_column_feat
+                ),
+                id_column,
+                "left",
+                rsuffix="_old"
+            )
+            .with_column(
+                "proc_" + input_column_feat,
+                when(
+                    col(input_column_feat).is_not_null(),
+                    lit(True)
+                ).otherwise(
+                    lit(False)
+                )
+            )
+            .with_column(
+                input_column_feat,
+                coalesce(
+                    col(input_column_feat),
+                    col(input_column_feat + "_old")
+                )
+            )
+            .drop(
+                input_column_feat + "_old"
+            )
+        )
+
+        return df_result
 
 
     def write_table(
