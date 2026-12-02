@@ -457,10 +457,13 @@ class DataIngestion:
                     CASE
                         WHEN candidate_status = 'No mission' THEN COALESCE(DATEDIFF(day, last_onbench_job_end_date, CURRENT_DATE)+1, NULL) 
                         ELSE 0
-                    END AS days_since_last_job,      
+                    END AS days_since_last_job, 
+                    -- days_onbench_last: number of consecutive inactive days of the last uninterrupted period     
                     -- days_onbench_last and days_onbench_tot will be the same for No mission candidates with no jobs during the nomission period, and for Future no mission
                     LEAST(days_since_onbench, days_since_last_job) as days_onbench_last,
+                    -- days_onbench_tot: number of total inactive days since onbench date
                     COALESCE(days_since_onbench - tot_days_job, days_onbench_last) AS days_onbench_tot,  
+                    -- days_onbench_tot: percentage of inactive days over the entire onbench period
                     CASE
                         WHEN candidate_status = 'No mission' THEN COALESCE(CAST(100*(days_since_onbench-tot_days_job)/(days_since_onbench) AS INTEGER), NULL) 
                         ELSE 0

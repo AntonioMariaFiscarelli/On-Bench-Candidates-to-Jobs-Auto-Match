@@ -1,5 +1,6 @@
 from src.onBench import logger
-from snowflake.snowpark.functions import col, when, lit, coalesce, concat, trim, regexp_replace, call_function
+from snowflake.snowpark.functions import col, when, lit, coalesce, call_function
+
 from datetime import date, datetime
 
 from src.onBench.entity.config_entity import FeatureStoreConfig, GlobalConfig
@@ -7,7 +8,7 @@ from src.onBench.entity.config_entity import FeatureStoreConfig, GlobalConfig
 
 class FeatureStore:
     """
-    This class is used to manage the reranker implementation.
+    This class is used to manage the feature store implementation.
     It provides methos for:
     """
 
@@ -47,6 +48,58 @@ class FeatureStore:
             col(input_column_1),
             col(input_column_2)
         )
+
+        return expr
+
+
+    def _location_match_score_expr(
+            self,
+            column_pairs: list[tuple[str, str]],
+            scores: list[float]
+            ):
+        """Builds the expression to compute a hierarchical location match score.
+
+        The first matching pair determines the score. Null values never match.
+
+        Args:
+            column_pairs (list[tuple[str, str]]):
+                Ordered list of column pairs to compare, from most specific to least specific.
+
+                Example:
+                [
+                    ("cap", "cap_jo"),
+                    ("city", "city_jo"),
+                    ("province", "province_jo"),
+                    ("region", "region_jo")
+                ]
+
+            scores (list[float]):
+                Score associated with each column pair.
+
+                Example:
+                [1.0, 0.8, 0.4, 0.1]
+
+        Returns:
+            expr (Snowpark expression):
+                Expression computing the location match score.
+        """
+
+        if len(column_pairs) != len(scores):
+            raise ValueError(
+                "column_pairs and scores must have the same length."
+            )
+
+        expr = lit(0.0)
+
+        for (column_1, column_2), score in reversed(
+            list(zip(column_pairs, scores))
+        ):
+            expr = when(
+                col(column_1).is_not_null()
+                & col(column_2).is_not_null()
+                & (col(column_1) == col(column_2)),
+                lit(score)
+            ).otherwise(expr)
 
         return expr
 
@@ -339,43 +392,57 @@ class FeatureStore:
         The input tables require the following columns.
 
         Candidate feature table:
-        - candidate_id_bh
-        - skills_emb
-        - certifications_emb
-        - job_first_emb
-        - job_intermediate_emb
-        - job_last_emb
-        - proc_skills_emb
-        - proc_certifications_emb
-        - proc_job_first_emb
-        - proc_job_intermediate_emb
-        - proc_job_last_emb
+            "candidate_id_bh",
+            "resolved_cap",
+            "resolved_city",
+            "resolved_province",
+            "resolved_region",
+            "skills_emb",
+            "certifications_emb",
+            "job_first_emb",
+            "job_intermediate_emb",
+            "job_last_emb",
+            "days_onbench_last",
+            "days_onbench_perc",
+            "absenteeism_rate",
+            "proc_resolved_location",
+            "proc_skills_emb",
+            "proc_certifications_emb",
+            "proc_job_first_emb",
+            "proc_job_intermediate_emb",
+            "proc_job_last_emb",
 
         Joborder feature table:
-        - joborder_id_bh
-        - skills_emb
-        - certifications_emb
-        - ruolo_lavorativo_standard_mpg_emb
-        - proc_skills_emb
-        - proc_certifications_emb
-        - proc_ruolo_lavorativo_standard_mpg_emb
+            "joborder_id_bh",
+            "resolved_cap",
+            "resolved_city",
+            "resolved_province",
+            "resolved_region",
+            "skills_emb",
+            "certifications_emb",
+            "ruolo_lavorativo_standard_mpg_emb",
+            "proc_resolved_location",
+            "proc_skills_emb",
+            "proc_certifications_emb",
+            "proc_ruolo_lavorativo_standard_mpg_emb",
 
         Generated features include:
-        - skills_similarity
-        - certifications_similarity
-        - job_first_similarity
-        - job_intermediate_similarity
-        - job_last_similarity
+            - proximity_score
+            - skills_similarity
+            - certifications_similarity
+            - job_first_similarity
+            - job_intermediate_similarity
+            - job_last_similarity
 
         The output dataset also contains:
-        - candidate_id_bh
-        - joborder_id_bh
-        - distance_main
-        - distance_site
+            - candidate_id_bh
+            - joborder_id_bh
+            - distance_main
+            - distance_site
+            - days_onbench_last
+            - days_onbench_perc
+            - absenteeism_rate
 
-        For each generated feature, a corresponding
-        ``proc_<feature>`` flag is maintained to indicate whether
-        the similarity was recomputed during the current execution.
 
         Args:
             session (Session):
@@ -393,6 +460,11 @@ class FeatureStore:
         input_table_joborder = self.config.input_table_joborder
         output_table = self.config.output_table
 
+
+        # --------------------------------------------------------------
+        # Load candidate and joborder feature tables
+        # --------------------------------------------------------------
+
         candidate_df = session.table(
             f"{database}.{schema}.{input_table_candidate}"
         )
@@ -401,14 +473,36 @@ class FeatureStore:
             f"{database}.{schema}.{input_table_joborder}"
         )
 
+
+        # --------------------------------------------------------------
+        # Generate candidate-joborder pairs based on geographic proximity
+        # --------------------------------------------------------------
+        # A pair is generated only when at least one candidate location
+        # is within the configured threshold distance from the joborder
+        # location.
+        # --------------------------------------------------------------
+
         df = self._build_candidate_joborder_proximity_matches(
             session
         )
 
         original_columns = df.columns
 
+
+        # --------------------------------------------------------------
+        # Define candidate and joborder attributes required by downstream features
+        # --------------------------------------------------------------
+        # Processing flags identify which candidate attributes were
+        # regenerated since the previous execution.
+        # --------------------------------------------------------------
+
         candidate_columns = [
             "candidate_id_bh",
+
+            "resolved_cap",
+            "resolved_city",
+            "resolved_province",
+            "resolved_region",
 
             "skills_emb",
             "certifications_emb",
@@ -416,6 +510,11 @@ class FeatureStore:
             "job_intermediate_emb",
             "job_last_emb",
 
+            "days_onbench_last",
+            "days_onbench_perc",
+            "absenteeism_rate",
+
+            "proc_resolved_location",
             "proc_skills_emb",
             "proc_certifications_emb",
             "proc_job_first_emb",
@@ -426,10 +525,16 @@ class FeatureStore:
         joborder_columns = [
             "joborder_id_bh",
 
+            "resolved_cap",
+            "resolved_city",
+            "resolved_province",
+            "resolved_region",
+            
             "skills_emb",
             "certifications_emb",
             "ruolo_lavorativo_standard_mpg_emb",
 
+            "proc_resolved_location",
             "proc_skills_emb",
             "proc_certifications_emb",
             "proc_ruolo_lavorativo_standard_mpg_emb",
@@ -453,6 +558,14 @@ class FeatureStore:
         )
 
 
+        # --------------------------------------------------------------
+        # Determine whether this is an initial load or an incremental run
+        # --------------------------------------------------------------
+        # If the output table already exists, previously computed
+        # features can potentially be reused.
+        #
+        # Otherwise all features will be computed from scratch.
+        # --------------------------------------------------------------
 
         table_exists = (
             session.sql(
@@ -468,7 +581,40 @@ class FeatureStore:
             else None
         )
 
+
+        # --------------------------------------------------------------
+        # Configure feature generation logic
+        # --------------------------------------------------------------
+        # Each configuration entry defines:
+        #
+        #   output_column
+        #       Feature generated in the final dataset.
+        #   expr
+        #       Snowpark expression used to compute the feature.
+        #   process_condition
+        #       Boolean condition identifying when the feature must be
+        #       recomputed during incremental executions.
+        #
+        # Features without an expression correspond to passthrough
+        # attributes already available in the candidate/joborder dataset.
+        # --------------------------------------------------------------
+
         feature_configs = [
+            {
+                "output_column": "proximity_score",
+                "expr": self._location_match_score_expr(
+                    [
+                        ("resolved_cap", "resolved_cap_jo"),
+                        ("resolved_city", "resolved_city_jo"),
+                        ("resolved_province", "resolved_province_jo"),
+                        ("resolved_region", "resolved_region_jo")
+                        ],
+                    [1.0, 0.8, 0.4, 0.1]
+                ),
+                "process_condition": (
+                    col("proc_resolved_location")
+                )
+            },
             {
                 "output_column": "skills_similarity",
                 "expr": self._embedding_similarity_expr(
@@ -528,51 +674,113 @@ class FeatureStore:
                     |
                     col("proc_ruolo_lavorativo_standard_mpg_emb")
                 )
+            },
+            {
+                "output_column": "days_onbench_last",
+            },
+            {
+                "output_column": "days_onbench_perc",
+            },
+            {
+                "output_column": "absenteeism_rate",
             }
         ]
 
 
-        
+        # --------------------------------------------------------------
+        # Compute or reuse features
+        # --------------------------------------------------------------
+        # The logic differs between:
+        #
+        #   Initial execution
+        #       Every computed feature is generated.
+        #
+        #   Incremental execution
+        #       Existing values are reused whenever possible.
+        #
+        # A feature is recomputed only when:
+        #   - the candidate-joborder pair is new
+        #   - the related candidate feature changed
+        #   - the related joborder feature changed
+        #
+        # This minimizes expensive embedding similarity calculations
+        # while guaranteeing consistency with the latest source data.
+        # --------------------------------------------------------------
+            
         output_columns = []
 
         for config in feature_configs:
 
             output_column = config["output_column"]
             flag_colum = f"proc_{output_column}"
-            expr = config["expr"]
-            process_condition = config["process_condition"]
+            expr = config["expr"]  if "expr" in config else None
+            process_condition = config["process_condition"] if "process_condition" in config else None
 
-            if not table_exists:
-                df = (
-                    df
-                    .with_column(
-                        "proc_" + output_column,
-                        lit(True)
+            # ----------------------------------------------------------
+            # Features having an expression require calculation.
+            # Passthrough attributes are handled separately and simply
+            # selected into the final dataset.
+            # ----------------------------------------------------------
+
+            if expr is not None:
+
+                # ------------------------------------------------------
+                # No historical feature store exists.
+                # Every feature is computed and marked as processed.
+                # ------------------------------------------------------
+
+                if not table_exists:
+                    df = (
+                        df
+                        .with_column(
+                            "proc_" + output_column,
+                            lit(True)
+                        )
+                        .with_column(
+                            output_column,
+                            expr
+                        )
                     )
-                    .with_column(
+
+                # ------------------------------------------------------
+                # Reuse existing feature values whenever neither the
+                # candidate-side nor joborder-side inputs changed.
+                # Recompute only the subset of rows affected by new
+                # entities or updated source features.
+                # ------------------------------------------------------
+
+                else:
+                    df = self._update_feature(
+                        df,
+                        df_old,
+                        [
+                            "candidate_id_bh",
+                            "joborder_id_bh"
+                        ],
+                        None,
                         output_column,
-                        expr
+                        expr,
+                        process_condition
                     )
-                )
-            else:
 
-                df = self._update_feature(
-                    df,
-                    df_old,
-                    [
-                        "candidate_id_bh",
-                        "joborder_id_bh"
-                    ],
-                    None,
-                    output_column,
-                    expr,
-                    process_condition
-                )
+            # ----------------------------------------------------------
+            # Keep track of all generated and passthrough attributes
+            # that must be exposed by the final feature store.
+            # ----------------------------------------------------------
 
-            output_columns = output_columns + [flag_colum, output_column]
+            output_columns = output_columns + [output_column] #[flag_colum, output_column]
+            
 
-        #output_columns = [f"proc_{c['input_column']}" for c in feature_configs] + [c["output_column"] for c in feature_configs]
-        output_columns = list(dict.fromkeys(output_columns))
+        # --------------------------------------------------------------
+        # Build final feature store projection
+        # --------------------------------------------------------------
+        # Preserve original proximity-matching columns and append all
+        # generated features.
+        # --------------------------------------------------------------
+        
+        output_columns = list(
+            dict.fromkeys(output_columns)
+            )
 
         df = df.select(
             *original_columns,

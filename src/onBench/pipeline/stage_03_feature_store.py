@@ -27,8 +27,6 @@ class FeatureStorePipeline:
             global_config=global_config
             )
 
-        #df = feature_store._build_candidate_joborder_proximity_matches(session)
-        #feature_store.write_table(df, feature_store.config.output_table)
         df = feature_store.compute_features_candidate_joborder(session)
         feature_store.write_table(df, feature_store.config.output_table)
         
